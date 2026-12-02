@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/services.dart' show rootBundle;
 
 import 'booking_provider.dart';
+import 'widgets/global_app_bar.dart';
 
 const Color kPrimaryColor = Color.fromRGBO(17, 48, 73, 1);
 const Color kBackgroundColor = Color(0xFFF8F9FD);
@@ -492,6 +493,12 @@ class BookingsScreenState extends State<BookingsScreen> {
         elevation: 0,
         automaticallyImplyLeading: false,
         centerTitle: true,
+        actions: const [
+          Padding(
+            padding: EdgeInsets.only(right: 16),
+            child: Center(child: ProfileBubble()),
+          ),
+        ],
         title: Text("Reservas",
             style: GoogleFonts.poppins(
                 color: kPrimaryColor,

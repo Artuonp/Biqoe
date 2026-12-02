@@ -55,6 +55,12 @@ android {
         main.java.srcDirs += 'src/main/kotlin'
     }
 
+    // Necesario para que TensorFlow Lite pueda leer el modelo sin descomprimirlo
+    aaptOptions {
+        noCompress 'tflite'
+        noCompress 'lite'
+    }
+
     defaultConfig {
         applicationId "com.biqoe.app"
         minSdkVersion 25

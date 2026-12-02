@@ -8,6 +8,8 @@ import 'dart:ui'; // Para BackdropFilter
 
 import 'filter_screen.dart';
 
+typedef HiveSavedMap = Map<dynamic, dynamic>;
+
 class DestinationsScreen extends StatefulWidget {
   final String userId;
   final List<String> destinations;
@@ -37,7 +39,7 @@ class DestinationsScreenState extends State<DestinationsScreen> {
   late int sortOption;
   final TextEditingController _searchController = TextEditingController();
   String _searchText = '';
-  late Box<Map> savedDestinationsBox;
+  Box<HiveSavedMap>? savedDestinationsBox;
   Set<String> savedDestinationIds = {};
   late final ScrollController _scrollController;
 
@@ -59,14 +61,31 @@ class DestinationsScreenState extends State<DestinationsScreen> {
       });
     });
 
-    Hive.openBox<Map>('saved_destinations_${widget.userId}').then((box) {
+    final boxName = 'saved_destinations_${widget.userId}';
+    if (Hive.isBoxOpen(boxName)) {
+      try {
+        savedDestinationsBox = Hive.box<HiveSavedMap>(boxName);
+        savedDestinationIds = savedDestinationsBox!.keys.cast<String>().toSet();
+      } catch (e) {
+        debugPrint('Error leyendo caja Hive abierta: $e');
+      }
+    } else {
+      _initSavedBox(boxName);
+    }
+  }
+
+  Future<void> _initSavedBox(String boxName) async {
+    try {
+      final box = await Hive.openBox<HiveSavedMap>(boxName);
       if (mounted) {
         setState(() {
           savedDestinationsBox = box;
           savedDestinationIds = box.keys.cast<String>().toSet();
         });
       }
-    });
+    } catch (e) {
+      debugPrint('Error abriendo caja Hive en DestinationsScreen: $e');
+    }
   }
 
   void applyFilters(
@@ -103,8 +122,9 @@ class DestinationsScreenState extends State<DestinationsScreen> {
     });
   }
 
-  bool isDestinationSaved(String destinationId, Box<Map> userBox) {
-    return userBox.keys.contains(destinationId);
+  bool isDestinationSaved(String destinationId) {
+    return savedDestinationsBox?.keys.contains(destinationId) ??
+        savedDestinationIds.contains(destinationId);
   }
 
   double _getMinPrice(List<dynamic> paquetes) {
@@ -135,7 +155,6 @@ class DestinationsScreenState extends State<DestinationsScreen> {
         images = List<String>.from(rawImg);
       } else if (rawImg is String) {
         String imgStr = rawImg;
-        // Limpieza de caracteres basura
         String cleaned = imgStr
             .replaceAll('[', '')
             .replaceAll(']', '')
@@ -143,14 +162,12 @@ class DestinationsScreenState extends State<DestinationsScreen> {
             .replaceAll("'", "");
 
         if (cleaned.contains(',')) {
-          // Lista en string
           images = cleaned
               .split(',')
               .map((e) => e.trim())
               .where((e) => e.isNotEmpty)
               .toList();
         } else {
-          // Una sola URL
           if (cleaned.trim().isNotEmpty) {
             images = [cleaned.trim()];
           }
@@ -173,13 +190,12 @@ class DestinationsScreenState extends State<DestinationsScreen> {
     final screenHeight = MediaQuery.of(context).size.height;
 
     // --- LÓGICA RESPONSIVA ---
-    // Si el ancho es mayor a 900px, consideramos que es Desktop/Web grande
     final bool isDesktop = screenWidth > 900;
 
     return Scaffold(
       backgroundColor: backgroundColor,
-      // ELIMINADO APPBAR ESTÁNDAR, USAMOS SAFEAREA + COLUMN PARA HEADER PERSONALIZADO
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
             // --- HEADER PERSONALIZADO ---
@@ -269,7 +285,9 @@ class DestinationsScreenState extends State<DestinationsScreen> {
                         IconButton(
                           icon: Icon(Icons.arrow_back,
                               color: Colors.grey.shade400),
-                          onPressed: () => context.pop(),
+                          onPressed: () => context.canPop()
+                              ? context.pop()
+                              : context.go('/explore'),
                         ),
 
                         Expanded(
@@ -343,12 +361,7 @@ class DestinationsScreenState extends State<DestinationsScreen> {
                     final location = data['estado'] ?? 'Todas';
                     final name = data['nombre'] ?? '';
 
-                    // Excluir destinos privados (isPrivate == true)
-                    // Si el campo no existe o es false → se muestra
                     if (data['isPrivate'] == true) return false;
-
-                    // Excluir destinos con isInApp == false
-                    // Si el campo no existe o es true → se muestra
                     if (data['isInApp'] == false) return false;
 
                     final matchesCategory =
@@ -365,7 +378,7 @@ class DestinationsScreenState extends State<DestinationsScreen> {
                         matchesSearchText;
                   }).toList();
 
-                  // Logica de ordenamiento
+                  // Lógica de ordenamiento
                   if (sortOption == 0) {
                     destinations.shuffle();
                   } else if (sortOption == 1) {
@@ -394,44 +407,37 @@ class DestinationsScreenState extends State<DestinationsScreen> {
                     }
                   }
 
-                  // -----------------------------------------------------------
-                  // AQUÍ ESTÁ EL CAMBIO RESPONSIVO
-                  // -----------------------------------------------------------
-
                   // CASO: DESKTOP / WEB (GRID VIEW)
                   if (isDesktop) {
                     return GridView.builder(
                       controller: _scrollController,
                       padding: EdgeInsets.fromLTRB(
-                          screenWidth * 0.05, 0, screenWidth * 0.05, 20),
+                          screenWidth * 0.05, 0, screenWidth * 0.05, 100),
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 400, // Ancho máximo de la tarjeta
-                        childAspectRatio:
-                            0.85, // Relación de aspecto para que no se vea estirada
+                        maxCrossAxisExtent: 400,
+                        childAspectRatio: 0.85,
                         crossAxisSpacing: 20,
                         mainAxisSpacing: 20,
                       ),
                       itemCount: _displayedDestinations!.length,
                       itemBuilder: (context, index) {
-                        // Usamos el builder de items común
                         return _buildDestinationItem(
                           _displayedDestinations![index],
                           screenWidth,
                           screenHeight,
-                          isDesktop:
-                              true, // Flag para indicar que estamos en desktop
+                          isDesktop: true,
                         );
                       },
                     );
                   }
 
-                  // CASO: MÓVIL (LIST VIEW ORIGINAL)
+                  // CASO: MÓVIL (LIST VIEW)
                   return ListView.builder(
                     controller: _scrollController,
                     itemCount: _displayedDestinations!.length,
                     padding: EdgeInsets.fromLTRB(
-                        screenWidth * 0.05, 0, screenWidth * 0.05, 20),
+                        screenWidth * 0.05, 0, screenWidth * 0.05, 100),
                     itemBuilder: (context, index) {
                       return _buildDestinationItem(
                         _displayedDestinations![index],
@@ -447,77 +453,10 @@ class DestinationsScreenState extends State<DestinationsScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: ClipRRect(
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(30),
-          topRight: Radius.circular(30),
-        ),
-        child: BottomNavigationBar(
-          type: BottomNavigationBarType.fixed,
-          backgroundColor: Colors.white,
-          elevation: 0,
-          selectedItemColor: const Color.fromRGBO(17, 48, 73, 1),
-          unselectedItemColor: const Color.fromRGBO(17, 48, 73, 1),
-          showSelectedLabels: false,
-          showUnselectedLabels: false,
-          currentIndex: 0,
-          onTap: (index) {
-            switch (index) {
-              case 0:
-                context.go('/');
-                break;
-              case 1:
-                context.go('/bookings');
-                break;
-              case 2:
-                context.go('/saved');
-                break;
-              case 3:
-                context.go('/settings');
-                break;
-            }
-          },
-          items: [
-            BottomNavigationBarItem(
-              icon: HugeIcon(
-                icon: HugeIcons.strokeRoundedHome02,
-                color: Color.fromRGBO(17, 48, 73, 1),
-                size: 24.0,
-              ),
-              label: 'Home',
-            ),
-            BottomNavigationBarItem(
-              icon: HugeIcon(
-                icon: HugeIcons.strokeRoundedTicket03,
-                color: Color.fromRGBO(17, 48, 73, 1),
-                size: 24.0,
-              ),
-              label: 'Bookings',
-            ),
-            BottomNavigationBarItem(
-              icon: HugeIcon(
-                icon: HugeIcons.strokeRoundedFavourite,
-                color: Color.fromRGBO(17, 48, 73, 1),
-                size: 24.0,
-              ),
-              label: 'Saved',
-            ),
-            BottomNavigationBarItem(
-              icon: HugeIcon(
-                icon: HugeIcons.strokeRoundedSettings01,
-                color: Color.fromRGBO(17, 48, 73, 1),
-                size: 24.0,
-              ),
-              label: 'Settings',
-            ),
-          ],
-        ),
-      ),
     );
   }
 
   // --- MÉTODO HELPER PARA CONSTRUIR LA TARJETA ---
-  // Esto evita repetir código entre ListView y GridView
   Widget _buildDestinationItem(QueryDocumentSnapshot destination,
       double screenWidth, double screenHeight,
       {required bool isDesktop}) {
@@ -525,15 +464,10 @@ class DestinationsScreenState extends State<DestinationsScreen> {
     final paquetes = data['paquetes'] as List<dynamic>? ?? [];
     final minPrice = _getMinPrice(paquetes);
     final destinationId = destination.id;
-    final isSaved = isDestinationSaved(destinationId, savedDestinationsBox);
+    final isSaved = isDestinationSaved(destinationId);
     final images = _extractImages(data, destinationId);
 
-    // Si es Desktop, usamos un LayoutBuilder para que la tarjeta use el ancho de su celda, no de la pantalla
-    // Si es Móvil, usamos el padding original
-
     Widget card = LayoutBuilder(builder: (context, constraints) {
-      // En desktop, 'screenWidth' para la tarjeta será el ancho de la celda (constraints.maxWidth)
-      // En móvil, sigue siendo el ancho de pantalla.
       final cardWidth = isDesktop ? constraints.maxWidth : screenWidth;
 
       return DestinationCard(
@@ -542,23 +476,21 @@ class DestinationsScreenState extends State<DestinationsScreen> {
         location: data['estado'] ?? '',
         place: data['lugar'] ?? 'Lugar no disponible',
         price: minPrice,
-        screenWidth: cardWidth, // <--- AQUÍ ESTÁ EL TRUCO
+        screenWidth: cardWidth,
         isSaved: isSaved,
         userId: widget.userId,
         destinationId: destinationId,
         data: data,
         currencySymbol: data['divisa']?.toString() == 'eur' ? '€' : '\$',
         onTap: () {
-          // CORRECCIÓN: Agregar ID al mapa data antes de enviar
           data['id'] = destinationId;
-
           context.push('/d/$destinationId', extra: data);
         },
       );
     });
 
     if (isDesktop) {
-      return card; // En GridView no necesitamos Padding inferior extra, el grid lo maneja con mainAxisSpacing
+      return card;
     } else {
       return Padding(
         padding: EdgeInsets.only(bottom: screenHeight * 0.025),
@@ -580,7 +512,6 @@ class DestinationCard extends StatefulWidget {
   final String destinationId;
   final Map<String, dynamic> data;
   final VoidCallback onTap;
-  // Símbolo de moneda: '$' para USD (por defecto) o '€' para EUR
   final String currencySymbol;
 
   const DestinationCard({
@@ -616,14 +547,41 @@ class _DestinationCardState extends State<DestinationCard> {
   }
 
   @override
+  void didUpdateWidget(DestinationCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isSaved != widget.isSaved) {
+      localIsSaved = widget.isSaved;
+    }
+  }
+
+  @override
   void dispose() {
     pageController.dispose();
     super.dispose();
   }
 
+  Map<String, dynamic> _cleanDataForHive(Map<dynamic, dynamic> data) {
+    final Map<String, dynamic> clean = {};
+    data.forEach((key, value) {
+      if (value is Timestamp) {
+        clean[key.toString()] = value.toDate().toIso8601String();
+      } else if (value is Map) {
+        clean[key.toString()] = _cleanDataForHive(value);
+      } else if (value is List) {
+        clean[key.toString()] = value.map((e) {
+          if (e is Map) return _cleanDataForHive(e);
+          if (e is Timestamp) return e.toDate().toIso8601String();
+          return e;
+        }).toList();
+      } else {
+        clean[key.toString()] = value;
+      }
+    });
+    return clean;
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Definimos una altura fija proporcional
     final cardHeight = widget.screenWidth * 0.7;
 
     return SizedBox(
@@ -740,15 +698,23 @@ class _DestinationCardState extends State<DestinationCard> {
                 child: GestureDetector(
                   onTap: () async {
                     final userBoxName = 'saved_destinations_${widget.userId}';
-                    final userBox = await Hive.openBox<Map>(userBoxName);
+                    final Box<HiveSavedMap> userBox =
+                        Hive.isBoxOpen(userBoxName)
+                            ? Hive.box<HiveSavedMap>(userBoxName)
+                            : await Hive.openBox<HiveSavedMap>(userBoxName);
                     if (localIsSaved) {
                       await userBox.delete(widget.destinationId);
                     } else {
-                      await userBox.put(widget.destinationId, widget.data);
+                      await userBox.put(
+                        widget.destinationId,
+                        _cleanDataForHive(widget.data),
+                      );
                     }
-                    setState(() {
-                      localIsSaved = !localIsSaved;
-                    });
+                    if (mounted) {
+                      setState(() {
+                        localIsSaved = !localIsSaved;
+                      });
+                    }
                   },
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(50),

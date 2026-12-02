@@ -1,7 +1,7 @@
-install! 'cocoapods', 
+install! 'cocoapods',
   :warn_for_unused_master_specs_repo => false
-  
-platform :ios, '14.0'
+
+platform :ios, '15.5'
 
 ENV['COCOAPODS_DISABLE_STATS'] = 'true'
 
@@ -36,12 +36,19 @@ end
 post_install do |installer|
   installer.pods_project.targets.each do |target|
     flutter_additional_ios_build_settings(target)
-    
-    # --- FIX DEFINITIVO PARA XCODE 15 + FIREBASE ESTÁTICO ---
+
     target.build_configurations.each do |config|
+      # Mantiene todos los pods alineados con el mínimo de ML Kit (15.5)
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '15.5'
+
+      # --- FIX DEFINITIVO PARA XCODE 15 + FIREBASE ESTÁTICO ---
       # Apaga la extracción de AppIntents que causa el "Multiple commands produce"
       config.build_settings['EXTRACT_APPINTENTS_METADATA'] = 'NO'
+
+      # Evita que Xcode elimine símbolos necesarios de tflite_flutter en Release
+      if target.name == 'TensorFlowLiteC' || target.name == 'tflite_flutter'
+        config.build_settings['STRIP_STYLE'] = 'non-global'
+      end
     end
-    # --------------------------------------------------------
   end
 end

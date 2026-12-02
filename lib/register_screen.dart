@@ -21,6 +21,110 @@ class RegisterScreenState extends State<RegisterScreen> {
   final TextEditingController passwordController = TextEditingController();
   final TextEditingController phoneController = TextEditingController();
 
+  @override
+  void initState() {
+    super.initState();
+    if (kIsWeb) {
+      if (_isAnySafari()) {
+        // macOS Safari: NO llamar getRedirectResult() — lanza TypeError JS
+        // en código minificado. Verificamos currentUser post-redirect en su lugar.
+        _checkExistingUserAfterRedirect();
+      } else {
+        _handleRedirectResult();
+      }
+    }
+  }
+
+  Future<void> _checkExistingUserAfterRedirect() async {
+    await Future.delayed(const Duration(milliseconds: 800));
+    if (!mounted) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null) {
+      debugPrint(
+          '[Auth][Register] Safari: usuario post-redirect uid=${user.uid}');
+      // Crear UserCredential mock no es posible, pero el router
+      // detectará al usuario via authStateChanges y redirigirá automáticamente.
+      // Solo necesitamos navegar al home.
+      if (mounted) context.go('/');
+    }
+  }
+
+  bool _isAnySafari() {
+    if (!kIsWeb) return false;
+    return defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+  }
+
+  Future<void> _handleRedirectResult() async {
+    if (!kIsWeb) return;
+    try {
+      await Future.microtask(() async {
+        try {
+          final result = await FirebaseAuth.instance.getRedirectResult();
+          if (result.user != null) {
+            debugPrint('[Auth][Register] Redirect uid=${result.user!.uid}');
+            if (mounted) await _finishSocialLogin(result);
+          }
+        } catch (e) {
+          debugPrint('[Auth][Register] getRedirectResult (no pending): $e');
+        }
+      });
+    } catch (e) {
+      debugPrint('[Auth][Register] getRedirectResult outer: $e');
+    }
+  }
+
+  Future<void> _setWebPersistence() async {
+    if (!kIsWeb) return;
+    final orders = _isAnySafari()
+        ? [Persistence.NONE]
+        : [Persistence.LOCAL, Persistence.SESSION, Persistence.NONE];
+    for (final p in orders) {
+      try {
+        await FirebaseAuth.instance.setPersistence(p);
+        debugPrint('[Auth][Register] Persistencia: ${p.name}');
+        return;
+      } catch (e) {
+        debugPrint('[Auth][Register] Persistencia ${p.name} falló: $e');
+      }
+    }
+  }
+
+  /// Lógica común post-login social (Google o Apple)
+  Future<void> _finishSocialLogin(UserCredential userCredential) async {
+    if (!mounted) return;
+    final email = userCredential.user?.email ?? '';
+    final uid = userCredential.user!.uid;
+
+    String? deviceToken;
+    try {
+      if (!kIsWeb) {
+        deviceToken = await FirebaseMessaging.instance
+            .getToken()
+            .timeout(const Duration(seconds: 4));
+      }
+    } catch (_) {}
+
+    final existing =
+        await FirebaseFirestore.instance.collection('usuarios').doc(uid).get();
+
+    if (!existing.exists) {
+      await FirebaseFirestore.instance.collection('usuarios').doc(uid).set({
+        'name': userCredential.user?.displayName ?? '',
+        'isAdmin': false,
+        'isSupplier': false,
+        'email': email,
+        'verified': true,
+        'celular': '',
+        'deviceToken': deviceToken ?? '',
+      });
+    }
+
+    if (!mounted) return;
+    final bool isSupplier = existing.data()?['isSupplier'] == true;
+    context.go(isSupplier ? '/supplier/dashboard' : '/');
+  }
+
   // Variable para el código de país (únicamente Venezuela en este caso)
   String selectedCountryCode = "+58";
 
@@ -160,6 +264,8 @@ class RegisterScreenState extends State<RegisterScreen> {
     }
 
     try {
+      await _setWebPersistence();
+
       // Intentar crear el usuario con Firebase Authentication
       UserCredential userCredential =
           await FirebaseAuth.instance.createUserWithEmailAndPassword(
@@ -209,25 +315,36 @@ class RegisterScreenState extends State<RegisterScreen> {
       _showSuccessMessage(
           'Registro exitoso. Por favor, verifica tu correo electrónico.');
     } on FirebaseAuthException catch (e) {
+      debugPrint(
+          '[Auth][Register] FirebaseAuthException: ${e.code} ${e.message}');
+      String msg;
       if (e.code == 'email-already-in-use') {
-        _showErrorMessage('El correo ya está en uso. Intenta con otro.');
+        msg = 'El correo ya está en uso. Intenta con otro.';
       } else if (e.code == 'weak-password') {
-        _showErrorMessage('La contraseña es demasiado débil.');
+        msg = 'La contraseña es demasiado débil.';
       } else if (e.code == 'invalid-email') {
-        _showErrorMessage('El correo electrónico no es válido.');
+        msg = 'El correo electrónico no es válido.';
       } else if (e.code == 'operation-not-allowed') {
-        _showErrorMessage(
-            'El registro con correo electrónico y contraseña no está habilitado.');
+        msg = 'El registro con correo y contraseña no está habilitado.';
       } else if (e.code == 'network-request-failed') {
-        _showErrorMessage(
-            'Error de red. Por favor, verifica tu conexión a internet.');
+        msg = 'Error de red. Verifica tu conexión a internet.';
       } else {
-        _showErrorMessage(
-            'Ocurrió un error durante el registro. Inténtalo de nuevo.');
+        msg = 'Ocurrió un error durante el registro. Inténtalo de nuevo.';
       }
-    } catch (e) {
-      _showErrorMessage(
-          'Ocurrió un error inesperado. Por favor, inténtalo de nuevo.');
+      if (mounted) {
+        _showErrorDebug(msg,
+            'FirebaseAuthException\ncode: ${e.code}\nmessage: ${e.message}');
+      }
+    } catch (e, stack) {
+      debugPrint('[Auth][Register] Error inesperado: $e\n$stack');
+      if (mounted) {
+        _showErrorDebug(
+          'Ocurrió un error inesperado. Por favor, inténtalo de nuevo.',
+          '$e\n\n$stack',
+        );
+      }
+    } finally {
+      if (mounted) {}
     }
   }
 
@@ -242,32 +359,30 @@ class RegisterScreenState extends State<RegisterScreen> {
   }
 
   Future<void> signInWithGoogle() async {
-    debugPrint('[Auth][Register] signInWithGoogle iniciado. kIsWeb=$kIsWeb');
-    bool notificationsAllowed = await requestNotificationPermissions();
-    bool isNativeIOS = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
-    if (!notificationsAllowed && !isNativeIOS) return;
-
+    debugPrint('[Auth][Register] signInWithGoogle. kIsWeb=$kIsWeb');
     try {
-      UserCredential userCredential;
-      String email;
+      await _setWebPersistence();
 
       if (kIsWeb) {
-        debugPrint('[Auth][Register] Web: signInWithPopup Google');
-        final provider = GoogleAuthProvider();
-        provider.addScope('email');
-        userCredential = await FirebaseAuth.instance.signInWithPopup(provider);
-        email = userCredential.user?.email ?? '';
-        debugPrint('[Auth][Register] Google popup OK email=$email');
+        await _setWebPersistence();
+        final provider = GoogleAuthProvider()..addScope('email');
+        if (_isAnySafari()) {
+          debugPrint('[Auth][Register] Google → redirect (Safari iOS/macOS)');
+          await FirebaseAuth.instance.signInWithRedirect(provider);
+          return;
+        }
+        debugPrint('[Auth][Register] Google → popup (Chrome/Firefox/Edge)');
+        final uc = await FirebaseAuth.instance.signInWithPopup(provider);
+        if (!mounted) return;
+        if (uc.user != null) await _finishSocialLogin(uc);
       } else {
-        debugPrint('[Auth][Register] Móvil: GoogleSignIn nativo');
         await GoogleSignIn().signOut();
         final googleUser = await GoogleSignIn().signIn();
         if (googleUser == null) {
           _showErrorMessage('Registro con Google cancelado.');
           return;
         }
-        email = googleUser.email;
-        if (await emailYaRegistrado(email)) {
+        if (await emailYaRegistrado(googleUser.email)) {
           _showErrorMessage('Esta cuenta de Google ya está siendo utilizada');
           return;
         }
@@ -276,82 +391,47 @@ class RegisterScreenState extends State<RegisterScreen> {
           accessToken: googleAuth.accessToken,
           idToken: googleAuth.idToken,
         );
-        userCredential =
-            await FirebaseAuth.instance.signInWithCredential(credential);
-        debugPrint(
-            '[Auth][Register] Google nativo OK uid=${userCredential.user?.uid}');
+        final uc = await FirebaseAuth.instance.signInWithCredential(credential);
+        await _finishSocialLogin(uc);
       }
-
-      if (!mounted) return;
-      String uid = userCredential.user!.uid;
-
-      // 🔥 FIX: Blindaje del token
-      String? deviceToken;
-      try {
-        if (!kIsWeb) {
-          deviceToken = await FirebaseMessaging.instance
-              .getToken()
-              .timeout(const Duration(seconds: 4));
-        }
-      } catch (e) {
-        debugPrint("Advertencia Token FCM Google: $e");
-      }
-
-      final existing = await FirebaseFirestore.instance
-          .collection('usuarios')
-          .doc(uid)
-          .get();
-
-      if (!existing.exists) {
-        debugPrint('[Auth][Register] Creando doc Firestore uid=$uid');
-        await FirebaseFirestore.instance.collection('usuarios').doc(uid).set({
-          'name': userCredential.user?.displayName ?? '',
-          'isAdmin': false,
-          'isSupplier': false,
-          'email': email,
-          'verified': true,
-          'celular': '',
-          'deviceToken': deviceToken ?? '',
-        });
-      } else {
-        debugPrint('[Auth][Register] Doc ya existe uid=$uid');
-      }
-
-      if (!mounted) return;
-      final bool isSupplier = existing.data()?['isSupplier'] == true;
-      debugPrint('[Auth][Register] isSupplier=$isSupplier → navegando');
-      context.go(isSupplier ? '/supplier/dashboard' : '/');
-      _showSuccessMessage('Registro exitoso con Google.');
     } on FirebaseAuthException catch (e) {
-      debugPrint(
-          '[Auth][Register] FirebaseAuthException Google: code=${e.code} msg=${e.message}');
-      _showErrorMessage(
-          'Error Google [${e.code}]: ${e.message ?? "Intenta de nuevo."}');
+      debugPrint('[Auth][Register] FirebaseAuthException Google: ${e.code}');
+      if (mounted) {
+        _showErrorDebug(
+            'Error Google [${e.code}]: ${e.message ?? "Intenta de nuevo."}',
+            'code: ${e.code}\nmessage: ${e.message}');
+      }
     } catch (e, stack) {
-      debugPrint('[Auth][Register] Error signInWithGoogle: $e\n$stack');
-      _showErrorMessage(
-          'Ocurrió un error al iniciar sesión con Google. Intenta más tarde.');
+      debugPrint('[Auth][Register] Error Google: $e\n$stack');
+      if (mounted) {
+        _showErrorDebug(
+            'Ocurrió un error al iniciar sesión con Google.', '$e\n\n$stack');
+      }
+    } finally {
+      if (mounted) {}
     }
   }
 
   Future<void> signInWithApple() async {
-    debugPrint('[Auth][Register] signInWithApple iniciado. kIsWeb=$kIsWeb');
-    bool notificationsAllowed = await requestNotificationPermissions();
-    if (!kIsWeb && !notificationsAllowed) return;
-
+    debugPrint('[Auth][Register] signInWithApple. kIsWeb=$kIsWeb');
     try {
-      UserCredential userCredential;
+      await _setWebPersistence();
 
       if (kIsWeb) {
-        debugPrint('[Auth][Register] Web: signInWithPopup Apple');
-        final provider = OAuthProvider('apple.com');
-        provider.addScope('email');
-        provider.addScope('name');
-        userCredential = await FirebaseAuth.instance.signInWithPopup(provider);
-        debugPrint(
-            '[Auth][Register] Apple popup OK email=${userCredential.user?.email}');
+        await _setWebPersistence();
+        final provider = OAuthProvider('apple.com')
+          ..addScope('email')
+          ..addScope('name');
+        if (_isAnySafari()) {
+          debugPrint('[Auth][Register] Apple → redirect (Safari iOS/macOS)');
+          await FirebaseAuth.instance.signInWithRedirect(provider);
+          return;
+        }
+        debugPrint('[Auth][Register] Apple → popup (Chrome/Firefox/Edge)');
+        final uc = await FirebaseAuth.instance.signInWithPopup(provider);
+        if (!mounted) return;
+        if (uc.user != null) await _finishSocialLogin(uc);
       } else {
-        debugPrint('[Auth][Register] Móvil: SignInWithApple nativo');
         final appleCredential = await SignInWithApple.getAppleIDCredential(
           scopes: [
             AppleIDAuthorizationScopes.email,
@@ -359,91 +439,107 @@ class RegisterScreenState extends State<RegisterScreen> {
           ],
           webAuthenticationOptions: WebAuthenticationOptions(
             clientId: 'com.biqoe.app.SiwA',
-            redirectUri: Uri.parse(
-              'https://biqoe-app.firebaseapp.com/__/auth/handler',
-            ),
+            redirectUri:
+                Uri.parse('https://biqoe-app.firebaseapp.com/__/auth/handler'),
           ),
         );
-        final oAuthProvider = OAuthProvider('apple.com');
-        final credential = oAuthProvider.credential(
+        final credential = OAuthProvider('apple.com').credential(
           idToken: appleCredential.identityToken,
           accessToken: appleCredential.authorizationCode,
         );
-        userCredential =
-            await FirebaseAuth.instance.signInWithCredential(credential);
-        debugPrint(
-            '[Auth][Register] Apple nativo OK uid=${userCredential.user?.uid}');
+        final uc = await FirebaseAuth.instance.signInWithCredential(credential);
+        await _finishSocialLogin(uc);
       }
-
-      if (!mounted) return;
-
-      final email = userCredential.user?.email ?? '';
-      if (email.isEmpty) {
-        _showErrorMessage('No se pudo obtener el correo de Apple ID.');
-        return;
-      }
-
-      String uid = userCredential.user!.uid;
-
-      // 🔥 FIX: Blindaje del token
-      String? deviceToken;
-      try {
-        if (!kIsWeb) {
-          deviceToken = await FirebaseMessaging.instance
-              .getToken()
-              .timeout(const Duration(seconds: 4));
-        }
-      } catch (e) {
-        debugPrint("Advertencia Token FCM Apple: $e");
-      }
-
-      final existing = await FirebaseFirestore.instance
-          .collection('usuarios')
-          .doc(uid)
-          .get();
-
-      if (!existing.exists) {
-        debugPrint('[Auth][Register] Creando doc Apple uid=$uid');
-        await FirebaseFirestore.instance.collection('usuarios').doc(uid).set({
-          'name': userCredential.user?.displayName ?? '',
-          'isAdmin': false,
-          'isSupplier': false,
-          'email': email,
-          'verified': true,
-          'celular': '',
-          'deviceToken': deviceToken ?? '',
-        });
-      } else {
-        debugPrint('[Auth][Register] Doc Apple ya existe uid=$uid');
-      }
-
-      if (!mounted) return;
-      final bool isSupplier = existing.data()?['isSupplier'] == true;
-      debugPrint('[Auth][Register] Apple isSupplier=$isSupplier → navegando');
-      context.go(isSupplier ? '/supplier/dashboard' : '/');
-      _showSuccessMessage('Registro exitoso con Apple.');
     } on FirebaseAuthException catch (e) {
-      debugPrint(
-          '[Auth][Register] FirebaseAuthException Apple: code=${e.code} msg=${e.message}');
-      _showErrorMessage(
-          'Error Apple [${e.code}]: ${e.message ?? "Intenta de nuevo."}');
+      debugPrint('[Auth][Register] FirebaseAuthException Apple: ${e.code}');
+      if (mounted) {
+        _showErrorDebug(
+            'Error Apple [${e.code}]: ${e.message ?? "Intenta de nuevo."}',
+            'code: ${e.code}\nmessage: ${e.message}');
+      }
     } catch (e, stack) {
-      debugPrint('[Auth][Register] Error signInWithApple: $e\n$stack');
-      _showErrorMessage(
-          'Ocurrió un error al iniciar sesión con Apple. Intenta más tarde.');
+      debugPrint('[Auth][Register] Error Apple: $e\n$stack');
+      if (mounted) {
+        _showErrorDebug(
+            'Ocurrió un error al iniciar sesión con Apple.', '$e\n\n$stack');
+      }
+    } finally {
+      if (mounted) {}
     }
   }
 
   void _showErrorMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message, style: const TextStyle(fontFamily: 'Poppins')),
-        backgroundColor: Colors.red,
-        behavior: SnackBarBehavior.floating,
-        margin: const EdgeInsets.all(16.0),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10.0),
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(message, style: const TextStyle(fontFamily: 'Poppins')),
+      backgroundColor: Colors.red,
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16.0),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10.0)),
+    ));
+  }
+
+  void _showErrorDebug(String userMessage, String technicalDetails) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(seconds: 8),
+      backgroundColor: Colors.red[800],
+      behavior: SnackBarBehavior.floating,
+      margin: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      content: Row(
+        children: [
+          Expanded(
+            child: Text(userMessage,
+                style: const TextStyle(
+                    fontFamily: 'Poppins', color: Colors.white)),
+          ),
+          if (kIsWeb)
+            TextButton(
+              onPressed: () {
+                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                _showDebugDialog(technicalDetails);
+              },
+              child: const Text('Detalles',
+                  style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      decoration: TextDecoration.underline)),
+            ),
+        ],
+      ),
+    ));
+  }
+
+  void _showDebugDialog(String details) {
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.grey[900],
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        title: const Text('🔍 Error técnico',
+            style: TextStyle(
+                color: Colors.white,
+                fontFamily: 'Poppins',
+                fontWeight: FontWeight.bold,
+                fontSize: 16)),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            details,
+            style: const TextStyle(
+                color: Colors.greenAccent,
+                fontFamily: 'monospace',
+                fontSize: 11),
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child:
+                const Text('Cerrar', style: TextStyle(color: Colors.white70)),
+          ),
+        ],
       ),
     );
   }

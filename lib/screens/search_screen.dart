@@ -8,7 +8,8 @@ import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'chat_list_screen.dart'; // Ajusta la ruta según tu proyecto
+import '../widgets/global_app_bar.dart';
+import '../services/notification_bootstrap.dart';
 import 'supplier/providers_list_screen.dart'; // Ajusta la ruta según tu proyecto
 import '../main_screen.dart'; // Ajusta la ruta según tu proyecto
 
@@ -89,13 +90,8 @@ class SearchScreenState extends State<SearchScreen> {
   // --- LÓGICA DE NEGOCIO ---
   Future<void> _initNotificationsAndData() async {
     // Notificaciones (Solo móvil)
-    if (!kIsWeb) {
-      requestNotificationPermission();
-      FirebaseMessaging.instance.onTokenRefresh.listen((newToken) {
-        debugPrint('Token actualizado: $newToken');
-        _saveTokenToDatabase(newToken);
-      });
-    }
+    // Permisos + token FCM centralizados (se llaman también desde el Hub Social).
+    NotificationBootstrap.init(widget.userId);
 
     // Cargar Nombre
     fetchUserName();
@@ -462,42 +458,8 @@ class SearchScreenState extends State<SearchScreen> {
           ],
         ),
 
-        // --- NUEVO ÍCONO DE MENSAJES ---
-        GestureDetector(
-          onTap: () {
-            // Validación de Invitado
-            if (widget.userId == 'guest' || widget.userId.isEmpty) {
-              _showLoginDialog();
-            } else {
-              // Navegar a ChatListScreen
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) =>
-                      ChatListScreen(currentUserId: widget.userId),
-                ),
-              );
-            }
-          },
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4))
-                ],
-                border: Border.all(color: Colors.grey.shade100)),
-            child: const Icon(
-              HugeIcons.strokeRoundedMessage01,
-              color: kPrimaryColor,
-              size: 24,
-            ),
-          ),
-        )
+        // Burbuja de perfil (abre Configuración). El chat ahora es un tab.
+        const ProfileBubble(),
       ],
     );
   }

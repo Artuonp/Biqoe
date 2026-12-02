@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:go_router/go_router.dart';
 import 'change_name_screen.dart';
 import 'change_password_screen.dart';
 import 'delete_account_screen.dart';
@@ -53,6 +54,18 @@ class AccountScreen extends StatelessWidget {
                     ),
                   ),
                   SizedBox(height: size.height * 0.05),
+
+                  // NUEVO: perfil público (3 fotos, fecha de nacimiento y bio)
+                  _buildOptionCard(
+                    context: context,
+                    refWidth: refWidth,
+                    icon: Icons.badge_outlined,
+                    title: 'Perfil público',
+                    subtitle: 'Fotos, edad y biografía',
+                    onTap: () => context.push('/profile/edit'),
+                  ),
+
+                  const SizedBox(height: 20),
 
                   _buildOptionCard(
                     context: context,

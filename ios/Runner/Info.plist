@@ -95,7 +95,7 @@
         <key>NSPushNotificationsUsageDescription</key>
         <string>Esta app quiere enviarte notificaciones.</string>
         <key>NSCameraUsageDescription</key>
-	    <string>Esta aplicación necesita acceso a la cámara para escanear los códigos QR de las reservas y confirmar la asistencia.</string>
+	    <string>Esta aplicación necesita acceso a la cámara para escanear códigos QR de reservas y verificar tu identidad en tu perfil.</string>
 	    <key>NSMicrophoneUsageDescription</key>
 	    <string>Se necesita acceso al micrófono para el escaneo de códigos QR.</string>
     </dict>

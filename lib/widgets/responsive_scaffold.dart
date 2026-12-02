@@ -12,23 +12,27 @@ class ResponsiveScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Definimos los ítems del menú una sola vez para reutilizarlos
+    // Definimos los ítems del menú una sola vez para reutilizarlos.
+    // ORDEN = ORDEN DE LAS RAMAS en app_router.dart:
+    //   0 Mapa/Planes · 1 Mensajería · 2 Explorar · 3 Mis Reservas
+    // (Configuración y Guardados ya no están aquí: se abren desde la
+    //  burbuja de perfil que aparece arriba a la derecha.)
     final menuItems = [
       _NavigationItem(
-        icon: HugeIcons.strokeRoundedHome02,
-        label: 'Búsqueda',
+        icon: HugeIcons.strokeRoundedLocation01,
+        label: 'Planes',
+      ),
+      _NavigationItem(
+        icon: HugeIcons.strokeRoundedMessage01,
+        label: 'Mensajes',
+      ),
+      _NavigationItem(
+        icon: HugeIcons.strokeRoundedSearch01,
+        label: 'Explorar',
       ),
       _NavigationItem(
         icon: HugeIcons.strokeRoundedTicket03,
         label: 'Reservas',
-      ),
-      _NavigationItem(
-        icon: HugeIcons.strokeRoundedFavourite,
-        label: 'Guardados',
-      ),
-      _NavigationItem(
-        icon: HugeIcons.strokeRoundedSettings01,
-        label: 'Configuración',
       ),
     ];
 
@@ -42,38 +46,52 @@ class ResponsiveScaffold extends StatelessWidget {
           // ================================================================
           return Scaffold(
             backgroundColor: const Color.fromARGB(255, 243, 247, 254),
-            body:
-                navigationShell, // Aquí se pinta la pantalla actual (Search, Booking...)
-            bottomNavigationBar: ClipRRect(
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(30),
-                topRight: Radius.circular(30),
+            body: navigationShell, // Aquí se pinta la pantalla actual
+            bottomNavigationBar: Container(
+              decoration: const BoxDecoration(
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(30),
+                  topRight: Radius.circular(30),
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Color.fromRGBO(17, 48, 73, 0.10),
+                    blurRadius: 24,
+                    offset: Offset(0, -6),
+                  ),
+                ],
               ),
-              child: BottomNavigationBar(
-                type: BottomNavigationBarType.fixed,
-                backgroundColor: Colors.white,
-                elevation: 0,
-                selectedItemColor: const Color.fromRGBO(240, 169, 52, 1),
-                unselectedItemColor: const Color.fromRGBO(17, 48, 73, 1),
-                showSelectedLabels: false,
-                showUnselectedLabels: false,
-                currentIndex: navigationShell.currentIndex,
-                onTap: (index) => _onTap(context, index),
-                items: menuItems
-                    .map((item) => BottomNavigationBarItem(
-                          icon: HugeIcon(
-                            icon: item.icon,
-                            color: const Color.fromRGBO(17, 48, 73, 1),
-                            size: 24.0,
-                          ),
-                          activeIcon: HugeIcon(
-                            icon: item.icon,
-                            color: const Color.fromRGBO(240, 169, 52, 1),
-                            size: 24.0,
-                          ),
-                          label: item.label,
-                        ))
-                    .toList(),
+              child: ClipRRect(
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(30),
+                  topRight: Radius.circular(30),
+                ),
+                child: BottomNavigationBar(
+                  type: BottomNavigationBarType.fixed,
+                  backgroundColor: Colors.white,
+                  elevation: 0,
+                  selectedItemColor: const Color.fromRGBO(240, 169, 52, 1),
+                  unselectedItemColor: const Color.fromRGBO(17, 48, 73, 1),
+                  showSelectedLabels: false,
+                  showUnselectedLabels: false,
+                  currentIndex: navigationShell.currentIndex,
+                  onTap: (index) => _onTap(context, index),
+                  items: menuItems
+                      .map((item) => BottomNavigationBarItem(
+                            icon: HugeIcon(
+                              icon: item.icon,
+                              color: const Color.fromRGBO(17, 48, 73, 1),
+                              size: 24.0,
+                            ),
+                            activeIcon: HugeIcon(
+                              icon: item.icon,
+                              color: const Color.fromRGBO(240, 169, 52, 1),
+                              size: 24.0,
+                            ),
+                            label: item.label,
+                          ))
+                      .toList(),
+                ),
               ),
             ),
           );

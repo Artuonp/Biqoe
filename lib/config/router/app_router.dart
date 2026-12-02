@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -45,6 +44,12 @@ import '../../screens/supplier/provider_profile_screen.dart';
 // WIDGET RESPONSIVO
 import '../../widgets/responsive_scaffold.dart';
 
+// HUB SOCIAL, PERFIL PÚBLICO (nuevo)
+import '../../screens/social/social_hub_screen.dart';
+import '../../screens/social/plan_detail_screen.dart';
+import '../../screens/profile/public_profile_screen.dart';
+import '../../screens/profile/edit_profile_screen.dart';
+
 // =====================================================================
 // 🔥 EL BYPASS DEFINITIVO PARA SAFARI / APPLE 🔥
 // Firebase Auth colapsa en Safari al pedir el 'currentUser' si el
@@ -54,9 +59,36 @@ User? get _safeCurrentUser {
   try {
     return FirebaseAuth.instance.currentUser;
   } catch (e) {
-    return null; // Si Safari hace colapsar a Firebase, devolvemos null seguro
+    return null;
   }
 }
+
+// ── Notifier seguro para authStateChanges (web + nativo, incluye Safari) ─────
+class _SafeAuthNotifier extends ChangeNotifier {
+  StreamSubscription<User?>? _sub;
+
+  _SafeAuthNotifier() {
+    try {
+      _sub = FirebaseAuth.instance.authStateChanges().listen(
+        (_) {
+          try {
+            notifyListeners();
+          } catch (_) {}
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+}
+
+// Instancia global — se crea una vez al iniciar la app
+final _safeAuthNotifier = _SafeAuthNotifier();
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
 final GlobalKey<NavigatorState> _shellNavigatorKey =
@@ -65,12 +97,7 @@ final GlobalKey<NavigatorState> _shellNavigatorKey =
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
   initialLocation: '/',
-
-  // Apagamos este Stream en Web porque también detona colapsos asíncronos en Safari
-  refreshListenable: kIsWeb
-      ? null
-      : GoRouterRefreshStream(FirebaseAuth.instance.authStateChanges()),
-
+  refreshListenable: _safeAuthNotifier,
   redirect: (context, state) {
     final user = _safeCurrentUser;
     final bool isLoggedIn = user != null;
@@ -88,14 +115,9 @@ final GoRouter appRouter = GoRouter(
     ];
 
     if (!isLoggedIn) {
-      // Sin sesión: '/' redirige a '/login' para que LoginScreen se muestre
-      // fuera del StatefulShellRoute (sin bottom nav bar).
       if (path == '/') return '/login';
-
       if (publicRoutes.contains(path)) return null;
 
-      // 🔥 LÓGICA DE RUTAS MEJORADA Y BLINDADA 🔥
-      // Definimos claramente cuáles son las rutas que requieren sesión obligatoria.
       final isProtectedRoute = path.startsWith('/bookings') ||
           path.startsWith('/saved') ||
           path.startsWith('/settings') ||
@@ -103,20 +125,20 @@ final GoRouter appRouter = GoRouter(
           path.startsWith('/verify') ||
           path.startsWith('/supplier') ||
           path.startsWith('/chats') ||
+          path == '/messages' ||
+          path == '/profile' ||
+          path.startsWith('/profile/') ||
+          path.startsWith('/plan/') ||
           path.startsWith('/admin');
 
-      // Si es una ruta protegida y no hay sesión, mandarlo al login
       if (isProtectedRoute) {
         return '/login';
       }
 
-      // Si no es una ruta protegida (Por ejemplo: /mi-slug-de-proveedor),
-      // lo dejamos pasar sin restricciones para que no colapse en Safari.
       return null;
     }
 
     if (isLoggedIn && !isAnon) {
-      // Si está logueado e intenta volver al login, lo mandamos al home
       if (path == '/login' ||
           path == '/login-form' ||
           path == '/register' ||
@@ -127,13 +149,14 @@ final GoRouter appRouter = GoRouter(
 
     return null;
   },
-
   routes: [
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) {
         return ResponsiveScaffold(navigationShell: navigationShell);
       },
+      // ORDEN = ORDEN DE LOS ÍCONOS DE LA BARRA INFERIOR (responsive_scaffold)
       branches: [
+        // 0 · MAPA / PLANES (Hub Social) — pantalla de inicio
         StatefulShellBranch(
           navigatorKey: _shellNavigatorKey,
           routes: [
@@ -141,19 +164,70 @@ final GoRouter appRouter = GoRouter(
               path: '/',
               name: 'home',
               pageBuilder: (context, state) {
-                // El redirect garantiza que solo usuarios con sesión activa
-                // llegan aquí — sin sesión se redirige a '/login' (fuera del shell).
                 final String safeUid = _safeCurrentUser?.uid ?? 'guest';
                 return NoTransitionPage(
                   child: UpdateChecker(
-                    child:
-                        SearchScreen(userId: safeUid, destinations: const []),
+                    child: SocialHubScreen(userId: safeUid),
                   ),
                 );
               },
             ),
           ],
         ),
+        // 1 · MENSAJERÍA
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/messages',
+              name: 'messages',
+              pageBuilder: (context, state) {
+                final uid = _safeCurrentUser?.uid ?? '';
+                return NoTransitionPage(
+                  child: ChatListScreen(
+                    currentUserId: uid,
+                    isSupplier: false,
+                    showProfileBubble: true,
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+        // 2 · EXPLORAR (el marketplace de siempre + lista de destinos con la nueva barra)
+        StatefulShellBranch(
+          routes: [
+            GoRoute(
+              path: '/explore',
+              name: 'explore',
+              pageBuilder: (context, state) {
+                final String safeUid = _safeCurrentUser?.uid ?? 'guest';
+                return NoTransitionPage(
+                  child: SearchScreen(userId: safeUid, destinations: const []),
+                );
+              },
+            ),
+            GoRoute(
+              path: '/destinations-list',
+              name: 'destinations_list',
+              builder: (context, state) {
+                final args = (state.extra as Map<String, dynamic>?) ?? const {};
+                final String safeUid = _safeCurrentUser?.uid ?? 'guest';
+                return DestinationsScreen(
+                  userId: (args['userId'] ?? safeUid).toString(),
+                  destinations:
+                      List<String>.from(args['destinations'] ?? const []),
+                  initialCategories: List<String>.from(
+                      args['initialCategories'] ?? const ['Todas']),
+                  initialLocation:
+                      (args['initialLocation'] ?? 'Todas').toString(),
+                  sortOption: (args['sortOption'] as num?)?.toInt() ?? 0,
+                  searchText: (args['searchText'] ?? '').toString(),
+                );
+              },
+            ),
+          ],
+        ),
+        // 3 · MIS RESERVAS
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -168,36 +242,21 @@ final GoRouter appRouter = GoRouter(
             ),
           ],
         ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/saved',
-              name: 'saved',
-              pageBuilder: (context, state) {
-                final uid = _safeCurrentUser?.uid ?? '';
-                return NoTransitionPage(
-                  child: SavedDestinationsScreen(userId: uid),
-                );
-              },
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/settings',
-              name: 'settings',
-              pageBuilder: (context, state) {
-                final uid = _safeCurrentUser?.uid ?? '';
-                return NoTransitionPage(
-                  child:
-                      SettingsScreen(userId: uid, savedDestinations: const []),
-                );
-              },
-            ),
-          ],
-        ),
       ],
+    ),
+
+    // --- PANTALLAS SECUNDARIAS QUE ANTES ERAN TABS (ahora sin barra inferior) ---
+    GoRoute(
+      path: '/settings',
+      name: 'settings',
+      builder: (context, state) => SettingsScreen(
+          userId: _safeCurrentUser?.uid ?? '', savedDestinations: const []),
+    ),
+    GoRoute(
+      path: '/saved',
+      name: 'saved',
+      builder: (context, state) =>
+          SavedDestinationsScreen(userId: _safeCurrentUser?.uid ?? ''),
     ),
 
     // --- RUTAS EXTERNAS ---
@@ -240,20 +299,6 @@ final GoRouter appRouter = GoRouter(
           RestaurantsScreen(userId: _safeCurrentUser?.uid ?? ''),
     ),
     GoRoute(
-      path: '/destinations-list',
-      builder: (context, state) {
-        final args = state.extra as Map<String, dynamic>;
-        return DestinationsScreen(
-          userId: args['userId'],
-          destinations: List<String>.from(args['destinations'] ?? []),
-          initialCategories: List<String>.from(args['initialCategories'] ?? []),
-          initialLocation: args['initialLocation'] ?? 'Todas',
-          sortOption: args['sortOption'] ?? 0,
-          searchText: args['searchText'] ?? '',
-        );
-      },
-    ),
-    GoRoute(
       path: '/d/:id',
       name: 'destination_detail',
       builder: (context, state) {
@@ -266,11 +311,32 @@ final GoRouter appRouter = GoRouter(
         );
       },
     ),
+    // '/chats' se mantiene por compatibilidad (notificaciones, enlaces
+    // antiguos): redirige al tab de Mensajería.
+    GoRoute(path: '/chats', redirect: (context, state) => '/messages'),
+
+    // --- PERFIL PÚBLICO Y PLANES ---
+    // IMPORTANTE: deben ir ANTES de '/:providerSlug/:activitySlug' y '/:slug'.
+    // '/profile/edit' va antes que '/profile/:uid'.
     GoRoute(
-      path: '/chats',
-      builder: (context, state) => ChatListScreen(
-        currentUserId: _safeCurrentUser?.uid ?? '',
-        isSupplier: false,
+      path: '/profile/edit',
+      builder: (context, state) =>
+          EditProfileScreen(userId: _safeCurrentUser?.uid ?? ''),
+    ),
+    GoRoute(
+      path: '/profile/:uid',
+      builder: (context, state) {
+        final myUid = _safeCurrentUser?.uid ?? '';
+        final param = state.pathParameters['uid'] ?? '';
+        final target = param == 'me' ? myUid : param;
+        return PublicProfileScreen(userId: target, currentUserId: myUid);
+      },
+    ),
+    GoRoute(
+      path: '/plan/:id',
+      builder: (context, state) => PlanDetailScreen(
+        planId: state.pathParameters['id'] ?? '',
+        userId: _safeCurrentUser?.uid ?? '',
       ),
     ),
     GoRoute(
@@ -320,11 +386,9 @@ final GoRouter appRouter = GoRouter(
         return CustomerDetailScreen(clientData: clientData);
       },
     ),
+
     // ==================================================
     // 🔥 RUTA DE ACTIVIDAD POR SLUG: /{proveedor}/{actividad} 🔥
-    // Ejemplo: /tanturismo/glampingentachira3d2noches
-    // Busca en Firestore el destino cuyo proveedor tiene ese slug
-    // y cuyo nombre normalizado coincide con el slug de actividad.
     // ==================================================
     GoRoute(
       path: '/:providerSlug/:activitySlug',
@@ -348,8 +412,6 @@ final GoRouter appRouter = GoRouter(
       path: '/:slug',
       builder: (context, state) {
         final slug = state.pathParameters['slug'];
-
-        // Garantizamos que SIEMPRE haya un ID, para no romper Hive en la otra pantalla
         final currentUserId = _safeCurrentUser?.uid ?? 'guest';
 
         if (slug == null || slug.isEmpty) {
@@ -454,7 +516,6 @@ class _ActivityBySlugScreenState extends State<_ActivityBySlugScreen> {
 
   Future<void> _resolve() async {
     try {
-      // 1. Buscar el UID del proveedor a partir de su slug en metadata/slugs
       final slugsDoc = await FirebaseFirestore.instance
           .collection('metadata')
           .doc('slugs')
@@ -484,13 +545,11 @@ class _ActivityBySlugScreenState extends State<_ActivityBySlugScreen> {
         return;
       }
 
-      // 2. Buscar todas las actividades de ese proveedor
       final snap = await FirebaseFirestore.instance
           .collection('destinos')
           .where('supplierId', isEqualTo: supplierId)
           .get();
 
-      // 3. Encontrar la actividad cuyo nombre normalizado coincide
       String? foundId;
       for (final doc in snap.docs) {
         final nombre = doc.data()['nombre']?.toString() ?? '';
@@ -579,7 +638,6 @@ class _ActivityBySlugScreenState extends State<_ActivityBySlugScreen> {
       );
     }
 
-    // 4. Renderizar la pantalla de detalle con el ID encontrado
     return DestinationDetailScreen(
       destinationId: _destinationId!,
       userId: widget.currentUserId,

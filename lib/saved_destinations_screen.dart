@@ -120,16 +120,33 @@ class SavedDestinationsScreenState extends State<SavedDestinationsScreen> {
                   screenWidth * 0.05, 10, screenWidth * 0.05, 15),
               child: Column(
                 children: [
-                  const Center(
-                    child: Text(
-                      "Guardados",
-                      style: TextStyle(
-                        fontFamily: 'Poppins',
-                        fontSize: 25,
-                        fontWeight: FontWeight.bold,
-                        color: kPrimaryColor,
+                  // Ahora es una pantalla secundaria (se llega desde
+                  // Configuración): añadimos botón de volver.
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: IconButton(
+                          icon: const Icon(Icons.arrow_back,
+                              color: kPrimaryColor),
+                          onPressed: () => context.canPop()
+                              ? context.pop()
+                              : context.go('/'),
+                        ),
                       ),
-                    ),
+                      const Center(
+                        child: Text(
+                          "Guardados",
+                          style: TextStyle(
+                            fontFamily: 'Poppins',
+                            fontSize: 25,
+                            fontWeight: FontWeight.bold,
+                            color: kPrimaryColor,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   // Barra de Búsqueda
