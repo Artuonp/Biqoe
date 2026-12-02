@@ -20,12 +20,12 @@ if (localPropertiesFile.exists()) {
 
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
 if (flutterVersionCode == null) {
-    flutterVersionCode = '43'
+    flutterVersionCode = '51'
 }
 
 def flutterVersionName = localProperties.getProperty('flutter.versionName')
 if (flutterVersionName == null) {
-    flutterVersionName = '6.0.0'
+    flutterVersionName = '12.0.0'
 }
 
 // Definición única de keystoreProperties y keystorePropertiesFile
@@ -61,6 +61,13 @@ android {
         noCompress 'lite'
     }
 
+    // Elimina el binario de GPU de TFLite (no se usa y falla RELRO de 16 KB)
+    packaging {
+        jniLibs {
+            excludes += ['**/libtensorflowlite_gpu_jni.so']
+        }
+    }
+
     defaultConfig {
         applicationId "com.biqoe.app"
         minSdkVersion 25
@@ -83,6 +90,7 @@ android {
         release {
             ndk {
                 debugSymbolLevel = 'SYMBOL_TABLE'
+                abiFilters 'armeabi-v7a', 'arm64-v8a'
             }
             minifyEnabled true
             shrinkResources true
