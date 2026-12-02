@@ -83,6 +83,8 @@ flutter_launcher_icons:
 
 flutter:
   uses-material-design: true
+  config:
+    enable-swift-package-manager: false
   fonts:
     - family: Poppins
       fonts:
