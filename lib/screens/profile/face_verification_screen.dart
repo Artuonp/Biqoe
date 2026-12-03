@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../services/cloudinary_service.dart';
 import '../../services/current_user_profile.dart';
@@ -54,6 +55,7 @@ class FaceVerificationScreen extends StatefulWidget {
 
 class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
   final FaceVerificationEngine _engine = createFaceVerificationEngine();
+  final ImagePicker _imagePicker = ImagePicker();
 
   CameraController? _camera;
   int _sensorOrientation = 270;
@@ -64,6 +66,7 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
   bool _verifying = false;
   bool _faceDetected = false;
   bool _manualSent = false;
+  bool _sentViaFallback = false;
   bool _verified = false;
 
   int _attempts = 0;
@@ -97,9 +100,31 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
       _errorMsg = null;
     });
 
+    // 1. Inicializar el motor de IA por separado para no culpar a la cámara si falla en iOS
     try {
       await _engine.initialize();
+    } catch (e) {
+      debugPrint('Init TFLite/MLKit model error: $e');
+      if (mounted) {
+        setState(() {
+          _initializing = false;
+          _errorMsg =
+              'No pudimos iniciar la verificación automática en este dispositivo. Puedes enviar una selfie directa al equipo de Biqoe.';
+        });
+      }
+      return;
+    }
+
+    // 2. Inicializar cámara frontal
+    try {
+      await _camera?.dispose();
+      _camera = null;
+
       final cameras = await availableCameras();
+      if (cameras.isEmpty) {
+        throw Exception('No se encontraron cámaras disponibles');
+      }
+
       final front = cameras.firstWhere(
         (c) => c.lensDirection == CameraLensDirection.front,
         orElse: () => cameras.first,
@@ -129,12 +154,12 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
 
       _startStream();
     } catch (e) {
-      debugPrint('Init camera/model error: $e');
+      debugPrint('Init camera error: $e');
       if (mounted) {
         setState(() {
           _initializing = false;
           _errorMsg =
-              'No pudimos abrir la cámara frontal. Revisa los permisos de la app.';
+              'No pudimos abrir la cámara frontal. Revisa los permisos o envía una selfie con la cámara de tu teléfono.';
         });
       }
     }
@@ -266,8 +291,12 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
     if (mounted) Navigator.pop(context, true);
   }
 
-  Future<void> _sendToManualReview(Uint8List selfieBytes) async {
+  Future<void> _sendToManualReview(
+    Uint8List selfieBytes, {
+    String source = 'auto_attempts_exceeded',
+  }) async {
     setState(() {
+      _verifying = true;
       _hint = 'Enviando foto al equipo de Biqoe para revisión...';
       _errorMsg = null;
     });
@@ -293,6 +322,7 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
         'profilePhotos': widget.profilePhotos,
         'selfieUrl': selfieUrl,
         'status': 'pending',
+        'source': source,
         'lastSimilarity': _lastSimilarity,
         'attempts': _attempts,
         'createdAt': FieldValue.serverTimestamp(),
@@ -333,14 +363,62 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
     }
   }
 
+  /// Bypass para iOS/Android: abre la cámara nativa del teléfono y envía directo a Biqoe Team
+  Future<void> _manualCameraFallback() async {
+    if (_verifying) return;
+    try {
+      final XFile? picked = await _imagePicker.pickImage(
+        source: ImageSource.camera,
+        preferredCameraDevice: CameraDevice.front,
+        imageQuality: 85,
+        maxWidth: 1080,
+      );
+      if (picked == null || !mounted) return;
+
+      final Uint8List selfieBytes = await picked.readAsBytes();
+      _sentViaFallback = true;
+      await _sendToManualReview(
+        selfieBytes,
+        source: defaultTargetPlatform == TargetPlatform.iOS
+            ? 'ios_manual_fallback'
+            : 'android_manual_fallback',
+      );
+    } catch (e) {
+      debugPrint('Manual camera fallback error: $e');
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _errorMsg =
+              'No pudimos abrir la cámara del teléfono. Verifica los permisos en Ajustes > Biqoe.';
+        });
+      }
+    }
+  }
+
   Future<void> _retry() async {
+    if (_camera == null || !_camera!.value.isInitialized) {
+      _pickRandomChallenge();
+      await _initCameraAndModel();
+      return;
+    }
+
     setState(() {
       _errorMsg = null;
       _faceDetected = false;
     });
     _pickRandomChallenge();
-    await _engine.initialize();
-    _startStream();
+    try {
+      await _engine.initialize();
+      _startStream();
+    } catch (e) {
+      debugPrint('Retry error: $e');
+      if (mounted) {
+        setState(() {
+          _errorMsg =
+              'No pudimos reiniciar la verificación automática. Puedes enviar una selfie directa al equipo de Biqoe.';
+        });
+      }
+    }
   }
 
   /// Opción para Web (donde TFLite nativo no corre)
@@ -365,6 +443,7 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
           'profilePhotos': widget.profilePhotos,
           'selfieUrl': url,
           'status': 'pending',
+          'source': 'web_manual_fallback',
           'lastSimilarity': 0.0,
           'attempts': kMaxFaceVerificationAttempts,
           'createdAt': FieldValue.serverTimestamp(),
@@ -386,6 +465,7 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
       if (mounted) {
         setState(() {
           _verifying = false;
+          _sentViaFallback = true;
           _manualSent = true;
         });
       }
@@ -454,8 +534,9 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
         icon: Icons.hourglass_top_rounded,
         color: BiqoeColors.accent,
         title: 'Enviado a revisión',
-        subtitle:
-            'Tras $kMaxFaceVerificationAttempts intentos enviamos tu foto al equipo de Biqoe. Revisaremos que seas tú pronto; mientras tanto tu perfil seguirá pendiente.',
+        subtitle: _sentViaFallback
+            ? 'Enviamos tu selfie al equipo de Biqoe para verificar tu identidad manualmente. Revisaremos tu perfil pronto.'
+            : 'Tras $kMaxFaceVerificationAttempts intentos enviamos tu foto al equipo de Biqoe. Revisaremos que seas tú pronto; mientras tanto tu perfil seguirá pendiente.',
         buttonLabel: 'Entendido',
         onPressed: () => Navigator.pop(context, false),
       );
@@ -596,13 +677,35 @@ class _FaceVerificationScreenState extends State<FaceVerificationScreen> {
                     borderRadius: BorderRadius.circular(16),
                   ),
                 ),
-                onPressed: _retry,
+                onPressed: _manualCameraFallback,
                 child: Text(
-                  'Intentar de nuevo',
+                  'Enviar selfie a Biqoe Team',
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
                     fontSize: 15,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 46,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: BiqoeColors.primary),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                onPressed: _retry,
+                child: Text(
+                  'Intentar de nuevo',
+                  style: GoogleFonts.poppins(
+                    color: BiqoeColors.primary,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
                   ),
                 ),
               ),
