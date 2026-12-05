@@ -20,12 +20,12 @@ if (localPropertiesFile.exists()) {
 
 def flutterVersionCode = localProperties.getProperty('flutter.versionCode')
 if (flutterVersionCode == null) {
-    flutterVersionCode = '52'
+    flutterVersionCode = '53'
 }
 
 def flutterVersionName = localProperties.getProperty('flutter.versionName')
 if (flutterVersionName == null) {
-    flutterVersionName = '13.0.0'
+    flutterVersionName = '14.0.0'
 }
 
 // Definición única de keystoreProperties y keystorePropertiesFile

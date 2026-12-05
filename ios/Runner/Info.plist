@@ -28,6 +28,27 @@
         <string>LaunchScreen</string>
         <key>UIMainStoryboardFile</key>
         <string>Main</string>
+        <key>UIApplicationSceneManifest</key>
+        <dict>
+            <key>UIApplicationSupportsMultipleScenes</key>
+            <false/>
+            <key>UISceneConfigurations</key>
+            <dict>
+                <key>UIWindowSceneSessionRoleApplication</key>
+                <array>
+                    <dict>
+                        <key>UISceneClassName</key>
+                        <string>UIWindowScene</string>
+                        <key>UISceneDelegateClassName</key>
+                        <string>FlutterSceneDelegate</string>
+                        <key>UISceneConfigurationName</key>
+                        <string>flutter</string>
+                        <key>UISceneStoryboardFile</key>
+                        <string>Main</string>
+                    </dict>
+                </array>
+            </dict>
+        </dict>
         <key>UISupportedInterfaceOrientations</key>
         <array>
             <string>UIInterfaceOrientationPortrait</string>
@@ -66,7 +87,7 @@
                     <string>com.googleusercontent.apps.685223740510-h5q40k5rngicr0l281iafuislnucrr9i</string>
                 </array>
             </dict>
-             <!-- Sign In with Apple -->
+            <!-- Sign In with Apple -->
             <dict>
                 <key>CFBundleTypeRole</key>
                 <string>Editor</string>
@@ -85,18 +106,12 @@
         <key>FirebaseAppDelegateProxyEnabled</key>
         <true/>
 
-        <!-- HABILITA NOTIFICACIONES PUSH EN SEGUNDO PLANO 
-        <key>UIBackgroundModes</key>
-        <array>
-            <string>remote-notification</string>
-        </array>
-        -->
         <!-- Descripción para el permiso de notificaciones push -->
         <key>NSPushNotificationsUsageDescription</key>
         <string>Esta app quiere enviarte notificaciones.</string>
         <key>NSCameraUsageDescription</key>
-	    <string>Esta aplicación necesita acceso a la cámara para escanear códigos QR de reservas y verificar tu identidad en tu perfil.</string>
-	    <key>NSMicrophoneUsageDescription</key>
-	    <string>Se necesita acceso al micrófono para el escaneo de códigos QR.</string>
+        <string>Esta aplicación necesita acceso a la cámara para escanear códigos QR de reservas y verificar tu identidad en tu perfil.</string>
+        <key>NSMicrophoneUsageDescription</key>
+        <string>Se necesita acceso al micrófono para el escaneo de códigos QR.</string>
     </dict>
 </plist>
